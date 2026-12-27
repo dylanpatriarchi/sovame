@@ -2,10 +2,12 @@
 // paused), settings and the main loop. What the player does in the world
 // lives in interactions.js.
 import * as THREE from 'three';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Post } from './gfx/post.js';
+import { PlanarMirror, markMirrored } from './gfx/reflection.js';
+import { installSoftShadows } from './gfx/shadows.js';
+import { SnowDust } from './gfx/particles.js';
+import { Pacer } from './gfx/pacer.js';
+import { Cockpits } from './world/cockpit.js';
 import { World } from './world/index.js';
 import { Environment } from './environment.js';
 import { Player } from './player.js';
@@ -17,11 +19,18 @@ import { readSave, writeSave, clearSave } from './save.js';
 import { Interactions } from './interactions.js';
 import { Errands } from './errands.js';
 import { GameMap } from './map.js';
-import { isTouch, loadSettings, saveSettings, resolveQuality } from './settings.js';
+import { loadSettings, saveSettings, resolveQuality, loadPace, savePace } from './settings.js';
 import { PLAYER, TIME_PRESETS } from './config.js';
 import { clamp } from './util.js';
+import { lampUniforms } from './gfx/lamps.js';
+import { padDistance, SEA_Y } from './world/land.js';
+import { coastX } from './world/routes.js';
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+
+const GROUND = /^(land-(near|far|ice|water)|streets|yard-lanes|sidewalks|footpaths|ploughed-snow|out-of-town-roads)$/;
+/** Pixels per CSS pixel at most: the cost of a frame is almost all pixels. */
+const DENSITY = { high: 1.5, medium: 1.2, low: 1 };
 
 async function boot() {
   const canvas = document.getElementById('scene');
@@ -30,14 +39,15 @@ async function boot() {
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
-    antialias: !isTouch,
+    // the scene is multisampled in its own HDR target, not on the canvas
+    antialias: false,
     powerPreference: 'high-performance',
     stencil: false,
   });
-  renderer.setPixelRatio(quality === 'high' ? Math.min(window.devicePixelRatio, 1.8) : Math.min(window.devicePixelRatio, 1.25));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, DENSITY[quality]));
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.shadowMap.enabled = quality !== 'low';
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  installSoftShadows(renderer);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
 
@@ -45,12 +55,9 @@ async function boot() {
   const camera = new THREE.PerspectiveCamera(68, window.innerWidth / window.innerHeight, 0.08, 1500);
   camera.position.set(2.4, 1.9, 44);
 
-  // post chain: bloom only haloes genuinely bright sources (windows, lamps, moon)
-  const composer = new EffectComposer(renderer);
-  composer.addPass(new RenderPass(scene, camera));
-  const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.32, 0.4, 1.0);
-  composer.addPass(bloomPass);
-  composer.addPass(new OutputPass());
+  // the frame: mirror, scene, occlusion and haze, bloom, grade
+  const post = new Post({ renderer, scene, camera });
+  const mirror = new PlanarMirror({ renderer, scene });
   // accumulate renderer.info across all composer passes (smoke test reads it)
   renderer.info.autoReset = false;
 
@@ -100,12 +107,18 @@ async function boot() {
   ui.setProgress(0.94, 'Final touches');
   await nextFrame();
 
+  const dust = new SnowDust(scene);
+  const cockpits = new Cockpits({ renderer, scene, world });
   player.onStep = (surface, speed) => {
     sound.step(surface, speed);
+    if (!world.inside) dust.step(player.position.x, player.position.y, player.position.z, player.yaw, surface, speed);
     player.setFootprintStyle(surface, settings.season);
   };
   player.onJump = () => sound.jump();
-  player.onLand = (impact) => sound.land(impact);
+  player.onLand = (impact) => {
+    sound.land(impact);
+    if (!world.inside) dust.land(player.position.x, player.position.y, player.position.z, impact);
+  };
   player.onLockChange = (locked) => {
     if (!locked && state.mode === 'playing') pause();
   };
@@ -136,16 +149,61 @@ async function boot() {
     updateStatus();
   }
 
+  // only the scene's own target changes size: reallocating the rest as well
+  // is a hitch of its own
+  const pacer = new Pacer((scale) => {
+    post.rescale(scale);
+    env.setPointScale(scale);
+    savePace(quality, scale);
+  });
+
   function applyQuality() {
-    const high = quality === 'high';
-    const pixelRatio = high ? Math.min(window.devicePixelRatio, 1.8) : Math.min(window.devicePixelRatio, 1.2);
-    renderer.setPixelRatio(pixelRatio);
-    renderer.setSize(window.innerWidth, window.innerHeight, false);
     renderer.shadowMap.enabled = quality !== 'low';
-    bloomPass.enabled = quality !== 'low';
-    composer.setPixelRatio(pixelRatio);
-    composer.setSize(window.innerWidth, window.innerHeight);
     env.setQuality(quality);
+    pacer.reset();
+    pacer.scale = loadPace(quality);
+    post.scale = pacer.scale;
+    env.setPointScale(pacer.scale);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, DENSITY[quality]));
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    post.dense = renderer.getPixelRatio() > 1;
+    resizeTargets();
+  }
+
+  function resizeTargets() {
+    post.resize(quality);
+    const { x, y } = renderer.getDrawingBufferSize(new THREE.Vector2());
+    mirror.resize(x, y, quality);
+  }
+
+  /** Hands the sun, the headlights and the look of the hour to the frame. */
+  function lightFrame() {
+    const air = post.airUniforms;
+    const look = env.look;
+    const outside = 1 - env.indoor;
+    air.uSunDir.value.copy(env.sunDir);
+    air.uSunLight.value.copy(env.cur.sunColor).multiplyScalar(env.sun.intensity * look.air * outside);
+    air.tShadow.value = env.sun.shadow.map?.depthTexture ?? null;
+    air.uShadowMat.value.copy(env.sun.shadow.matrix);
+    air.uShadowOn.value = air.tShadow.value ? env.sun.shadow.intensity : 0;
+    const beam = world.carBeam;
+    air.uBeamPos.value.copy(beam.light.position);
+    air.uBeamDir.value.copy(beam.target.position).sub(beam.light.position).normalize();
+    air.uBeamLight.value.copy(beam.light.color).multiplyScalar(beam.light.intensity * 0.00042 * outside);
+    lampUniforms.uLampLight.value.multiplyScalar(0.034);
+    post.composite.material.uniforms.uSkyTint.value.copy(env.cur.hemiSky).multiplyScalar(0.8);
+    const g = post.grade.material.uniforms;
+    g.uShadowTone.value.fromArray(look.grade.shadow);
+    g.uLightTone.value.fromArray(look.grade.light);
+    g.uLook.value.set(look.grade.contrast, look.grade.saturation, look.grade.vignette);
+  }
+
+  /** Which level shines underfoot here: the streets, or the bay. */
+  function mirrorLevel() {
+    const { x, z } = camera.position;
+    const inTown = padDistance(x, z) < 12;
+    if (inTown) return 0.02;
+    return x > coastX(z) - 90 ? SEA_Y : null;
   }
 
   /* --------------------------------------------------- the saved game */
@@ -298,7 +356,7 @@ async function boot() {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight, false);
-    composer.setSize(window.innerWidth, window.innerHeight);
+    resizeTargets();
     smoke.onResize();
   });
 
@@ -341,11 +399,14 @@ async function boot() {
     if (state.mode === 'playing' && !player.locked) player.requestLock();
   });
 
+  markMirrored(world, scene);
+  // the ground is costly to shade and mostly hidden: draw what stands on it first
+  for (const o of world.group.children) if (GROUND.test(o.name)) o.renderOrder = 10;
   applyQuality();
   updateStatus();
 
   // handy for inspecting the scene from the browser console
-  window.__game = { save: saveGame, renderer, scene, camera, world, env, player, settings, state, sound, smoke, driving, errands, map, actions, radioSets: actions.radioSets };
+  window.__game = { post, mirror, dust, cockpits, pacer, save: saveGame, renderer, scene, camera, world, env, player, settings, state, sound, smoke, driving, errands, map, actions, radioSets: actions.radioSets };
 
   /* --------------------------------------------------- loop */
 
@@ -355,6 +416,7 @@ async function boot() {
     requestAnimationFrame(frame);
     renderer.info.reset();
     const dt = Math.min(0.05, (now - last) / 1000);
+    if (state.mode === 'playing' && !document.hidden) pacer.frame(now - last);
     last = now;
     state.elapsed += dt;
 
@@ -370,8 +432,13 @@ async function boot() {
       camera.fov = 62;
       camera.updateProjectionMatrix();
     } else if (state.mode === 'playing') {
-      if (driving.active) driving.update(dt, player.enabled ? player.keys : {});
-      else player.update(dt);
+      if (driving.active) {
+        driving.update(dt, player.enabled ? player.keys : {});
+        if (!driving.car.boat) dust.wheels(driving.car, world.surfaceAt(driving.car.x, driving.car.z), dt);
+      } else {
+        player.update(dt);
+        if (!world.inside && !state.smoking) dust.breathe(dt, camera, player.sprinting ? 1 : clamp(player.speed / 8, 0, 1));
+      }
       if (smoke.update(dt, state.elapsed)) actions.endSmoke();
       errands.update(dt, state.elapsed);
       map.update(dt, state.elapsed);
@@ -404,9 +471,53 @@ async function boot() {
       }
     }
 
-    composer.render();
+    draw(dt);
   }
 
+  /** Every pass of one frame. */
+  function draw(dt) {
+    dust.update(dt, { camera, wind: env.wind, tint: env.airTint, height: post.sceneRT.height });
+    lightFrame();
+    camera.updateMatrixWorld();
+    const level = mirrorLevel();
+    mirror.render(camera, level ?? 0, level === null || env.indoor > 0.5 ? 0 : 1, env.frame % 2 === 1);
+    cockpits.update(dt, driving.car, { env, radioOn: actions.radioSets.car, lamps: world.lamps, snow: env.snowFactor, time: state.elapsed }, quality === 'high' && !driving.chase);
+    post.render(dt);
+  }
+
+  /** Draws everything there is once, seen or not, while the loading screen is
+   * still up: shaders compile and textures upload here, not mid-step. */
+  function warmUp() {
+    const cabins = cockpits.warm(quality === 'high');
+    // a thumbnail compiles the same shaders and costs no pixels
+    post.dense = renderer.getPixelRatio() > 1;
+    post.scale = 1;
+    renderer.setPixelRatio(0.05);
+    renderer.setSize(window.innerWidth, window.innerHeight, false);
+    resizeTargets();
+    const was = [];
+    scene.traverse((o) => {
+      if (!o.isMesh && !o.isPoints && !o.isLine && !o.isSprite && !o.isGroup) return;
+      // showing a hidden light would compile everything for the wrong lights
+      if (o.isGroup && !o.visible && o.getObjectsByProperty('isLight', true).length) return;
+      was.push([o, o.visible, o.frustumCulled]);
+      o.visible = true;
+      o.frustumCulled = false;
+    });
+    for (let i = 0; i < 2; i++) {
+      env.update(0.016, 0, camera);
+      if (i === 0) env.sun.shadow.needsUpdate = true;
+      draw(0.016);
+    }
+    for (const [o, visible, culled] of was) {
+      o.visible = visible;
+      o.frustumCulled = culled;
+    }
+    cabins();
+    applyQuality();
+  }
+  warmUp();
+  last = performance.now();
   requestAnimationFrame(frame);
 }
 

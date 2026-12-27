@@ -4,6 +4,9 @@ import { clamp, damp, lerp, Rng, smoothstep, TAU } from './util.js';
 import { SEASONS, TIME_PRESETS, WORLD, sunDirection } from './config.js';
 import { makeLeafTexture, makeSoftCircleTexture, makeSmokeTexture } from './textures.js';
 import { Mist } from './world/mist.js';
+import { NOISE, extend } from './gfx/noise.js';
+import { surface } from './gfx/surfaces.js';
+import { lampUniforms, updateLamps, MAX_LAMPS } from './gfx/lamps.js';
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -11,6 +14,7 @@ const SKY_VERT = /* glsl */ `
     vDir = position;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
+    gl_Position.z = gl_Position.w; // on the far plane, behind everything
   }
 `;
 
@@ -25,6 +29,10 @@ const SKY_FRAG = /* glsl */ `
   uniform float uRemnant;
   uniform vec3 uRemnantColor;
   uniform vec3 uRemnantDir;
+  uniform float uTime;
+  uniform float uCloud;
+  uniform float uDisc;
+  ${NOISE}
   void main() {
     vec3 d = normalize(vDir);
     float h = d.y;
@@ -32,11 +40,30 @@ const SKY_FRAG = /* glsl */ `
     sky = mix(sky, uGround, smoothstep(0.0, -0.22, h));
     float sd = max(dot(d, normalize(uSunDir)), 0.0);
     sky += uSunColor * (pow(sd, 22.0) * 1.4 + pow(sd, 3.0) * 0.22) * uSunGlow;
+    float sun = smoothstep(0.99965, 0.99988, sd) * uDisc;
     // faint warm band left by the set sun, hugging the horizon on its azimuth
     vec3 hd = normalize(vec3(d.x, 0.0, d.z));
     float az = max(dot(hd, normalize(uRemnantDir)), 0.0);
     float band = pow(az, 6.0) * smoothstep(0.3, 0.02, abs(h - 0.02));
     sky += uRemnantColor * band * uRemnant;
+    // cloud: two sheets of noise sliding over each other, seen on a flat
+    // ceiling so they bunch up toward the horizon; the side facing the sun
+    // is lit, the thick middle goes dark
+    if (h > 0.0) {
+      vec2 c = d.xz / (h + 0.16);
+      float warp = gFbm(c * 0.55 + uTime * 0.004);
+      float body = gFbm(c * 0.95 + warp * 1.7 + vec2(uTime * 0.008, uTime * 0.003));
+      float wisps = gFbm(vec2(c.x * 0.7 + c.y * 0.4, c.y * 3.1 - c.x) + warp * 2.4 - uTime * 0.006);
+      float cover = smoothstep(0.44, 0.78, body) * 0.8 + smoothstep(0.5, 0.85, wisps) * 0.35;
+      cover *= smoothstep(0.0, 0.16, h) * uCloud;
+      float edge = gFbm((c - normalize(uSunDir.xz + 1e-4) * 0.16) * 0.95 + warp * 1.7 + vec2(uTime * 0.008, uTime * 0.003));
+      float lit = clamp(0.5 + (body - edge) * 3.2, 0.0, 1.0);
+      vec3 base = mix(uHorizon * 0.82, uZenith, 0.35);
+      vec3 cloud = mix(base * 0.8, uHorizon * 1.18 + uSunColor * (0.1 + 0.5 * pow(sd, 5.0)) * uSunGlow, lit);
+      sky = mix(sky, cloud, clamp(cover, 0.0, 0.9));
+      sun *= 1.0 - clamp(cover, 0.0, 1.0) * 0.85;
+    }
+    sky += uSunColor * sun;
     gl_FragColor = vec4(sky, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -73,6 +100,23 @@ class Weather {
       sizeAttenuation: true,
       color: opts.color ?? 0xffffff,
       alphaTest: 0.02,
+    });
+    // flakes falling through the cone of a street lamp light up
+    extend(mat, 'lamplit', (shader) => {
+      Object.assign(shader.uniforms, lampUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', `#include <common>\nuniform vec4 uLamps[${MAX_LAMPS}];\nuniform float uLampFade[${MAX_LAMPS}];\nuniform vec3 uLampLight;\nvarying vec3 vLampLit;`)
+        .replace(
+          '#include <fog_vertex>',
+          `#include <fog_vertex>
+          vLampLit = vec3(0.0);
+          for (int i = 0; i < ${MAX_LAMPS}; i++) {
+            vec3 d = position - uLamps[i].xyz;
+            float r2 = dot(d, d);
+            vLampLit += uLampLight * uLampFade[i] * smoothstep(0.3, 0.8, -d.y / sqrt(r2 + 0.01)) * 60.0 / (1.0 + r2 * 0.16);
+          }`,
+        );
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vLampLit;').replace('#include <opaque_fragment>', 'outgoingLight += vLampLit;\n#include <opaque_fragment>');
     });
     this.points = new THREE.Points(geo, mat);
     this.points.frustumCulled = false;
@@ -115,6 +159,10 @@ class Weather {
   }
 }
 
+/** Half the side of the square round the camera that has sun shadows (m). */
+const SHADOW_REACH = 80;
+const _v4 = new THREE.Vector4();
+
 const PRESET = Object.fromEntries(TIME_PRESETS.map((p) => [p.id, p]));
 const at = (h, m) => h * 60 + m;
 /**
@@ -152,6 +200,7 @@ export class Environment {
     this.minutes = Environment.parseClock(TIME_PRESETS[this.timeIndex].clock);
     this.running = false;
     this.sunDir = new THREE.Vector3(0, 1, 0);
+    this.airTint = new THREE.Color(1, 1, 1);
     // immediately align road surfaces, roofs and canopies with the starting season
     this.world.setSeason(season);
 
@@ -184,7 +233,6 @@ export class Environment {
     this.buildSky();
     this.buildLights();
     this.buildStars();
-    this.buildClouds();
     this.buildMist();
     this.buildWeather();
     this.buildSmoke();
@@ -260,6 +308,14 @@ export class Environment {
       stars: mix(a.stars, b.stars),
       moon: mix(a.moon, b.moon),
       exposure: mix(a.exposure ?? 1, b.exposure ?? 1),
+      air: mix(a.air, b.air),
+      grade: {
+        shadow: a.grade.shadow.map((v, i) => mix(v, b.grade.shadow[i])),
+        light: a.grade.light.map((v, i) => mix(v, b.grade.light[i])),
+        contrast: mix(a.grade.contrast, b.grade.contrast),
+        saturation: mix(a.grade.saturation, b.grade.saturation),
+        vignette: mix(a.grade.vignette, b.grade.vignette),
+      },
     };
   }
 
@@ -304,12 +360,64 @@ export class Environment {
         uRemnant: { value: 0 },
         uRemnantColor: { value: new THREE.Color(0xc98a5a) },
         uRemnantDir: { value: this.remnantDir },
+        uTime: { value: 0 },
+        uCloud: { value: 0.6 },
+        uDisc: { value: 0 },
       },
     });
     this.sky = new THREE.Mesh(geo, this.skyMat);
     this.sky.frustumCulled = false;
-    this.sky.renderOrder = -10;
+    // last of the solid things: only the sky that shows gets shaded
+    this.sky.renderOrder = 20;
     this.scene.add(this.sky);
+    this.buildSkyLight(geo);
+  }
+
+  /**
+   * The sky lights the town: the dome above, clouds and all, is rendered to
+   * a small HDR cube and prefiltered, and every surface takes its ambient
+   * light and its reflections from that. Refreshed as the day moves on.
+   */
+  buildSkyLight(geo) {
+    this.skyScene = new THREE.Scene();
+    const dome = new THREE.Mesh(geo, this.skyMat);
+    dome.frustumCulled = false;
+    this.skyScene.add(dome);
+    this.skyCube = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType });
+    this.skyCamera = new THREE.CubeCamera(1, 1000, this.skyCube);
+    this.pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.skyLight = null;
+    this.skyStamp = new THREE.Vector4(-9);
+    this.skyAge = 0;
+  }
+
+  /** Points are sized in canvas pixels; the scene may be drawn smaller. */
+  setPointScale(scale) {
+    for (const { points } of this.snowLayers) {
+      const mat = points.material;
+      mat.userData.size ??= mat.size;
+      mat.size = mat.userData.size * scale;
+    }
+  }
+
+  updateSkyLight(dt) {
+    this.skyAge += dt;
+    if (this.skyLight && this.skyAge < 0.6) return;
+    const c = this.cur;
+    const now = _v4.set(c.zenith.b * 3 + c.zenith.r, c.horizon.r * 2 + c.horizon.b, c.sunGlow * 0.4, c.azimuth * 0.01);
+    const s = this.skyStamp;
+    if (this.skyLight && Math.hypot(now.x - s.x, now.y - s.y, now.z - s.z, now.w - s.w) < 0.012) return;
+    this.skyStamp.copy(now);
+    this.skyAge = 0;
+    // the sun itself is a light of its own: leave its disc out of the cube
+    const u = this.skyMat.uniforms;
+    const disc = u.uDisc.value;
+    u.uDisc.value = 0;
+    this.skyCamera.update(this.renderer, this.skyScene);
+    u.uDisc.value = disc;
+    // the same target every time, so no material has to be set up again
+    this.skyLight = this.pmrem.fromCubemap(this.skyCube.texture, this.skyLight);
+    this.scene.environment = this.skyLight.texture;
   }
 
   buildLights() {
@@ -318,16 +426,19 @@ export class Environment {
 
     this.sun = new THREE.DirectionalLight(0xffffff, 1);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(this.quality === 'high' ? 2048 : 1024, this.quality === 'high' ? 2048 : 1024);
+    this.sun.shadow.mapSize.set(this.quality === 'high' ? 4096 : 2048, this.quality === 'high' ? 4096 : 2048);
     const cam = this.sun.shadow.camera;
-    cam.left = -58;
-    cam.right = 58;
-    cam.top = 58;
-    cam.bottom = -58;
+    cam.left = -SHADOW_REACH;
+    cam.right = SHADOW_REACH;
+    cam.top = SHADOW_REACH;
+    cam.bottom = -SHADOW_REACH;
     cam.near = 1;
-    cam.far = 220;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.03;
+    cam.far = 320;
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.05;
+    // the widest penumbra, in texels: about 0.8 m on the ground
+    this.sun.shadow.radius = this.quality === 'high' ? 20 : 10;
+    this.sun.shadow.autoUpdate = false;
     this.scene.add(this.sun);
     this.sunTarget = new THREE.Object3D();
     this.scene.add(this.sunTarget);
@@ -431,22 +542,6 @@ export class Environment {
     this.moon.scale.set(90, 90, 1);
     this.moon.renderOrder = -8;
     this.scene.add(this.moon);
-  }
-
-  buildClouds() {
-    this.clouds = [];
-    const tex = makeSmokeTexture(256);
-    const rng = new Rng(606);
-    for (let i = 0; i < 14; i++) {
-      const mat = new THREE.SpriteMaterial({ map: tex, color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, fog: false });
-      const sprite = new THREE.Sprite(mat);
-      const s = rng.float(180, 420);
-      sprite.scale.set(s, s * rng.float(0.35, 0.55), 1);
-      sprite.position.set(rng.float(-700, 700), rng.float(130, 220), rng.float(-700, 700));
-      sprite.renderOrder = -7;
-      this.scene.add(sprite);
-      this.clouds.push({ sprite, speed: rng.float(0.4, 1.1) });
-    }
   }
 
   buildMist() {
@@ -589,24 +684,38 @@ export class Environment {
     // lights
     this.hemi.color.copy(c.hemiSky);
     this.hemi.groundColor.copy(c.hemiGround);
-    this.hemi.intensity = c.hemiIntensity;
+    // most of the ambient light is the sky cube; what is left here is the
+    // light bounced between the walls, which no sky can give
+    this.hemi.intensity = c.hemiIntensity * 0.42;
     this.ambient.color.copy(c.hemiSky);
-    this.ambient.intensity = 0.05 + c.hemiIntensity * 0.1;
+    this.ambient.intensity = c.hemiIntensity * 0.05;
+    this.scene.environmentIntensity = 0.8;
     this.sun.color.copy(c.sunColor);
-    this.sun.intensity = c.sunIntensity;
-    // With the sun below the horizon (dusk), shadows cast by a grazing
-    // light become a black veil over the whole terrain: they get disabled.
-    this.sun.castShadow = this.sunIntensity > 0.16 && c.elevation > 2 && this.quality !== 'low';
-    const dist = 90;
+    // it sets behind the hills rather than shining up through the ground
+    const risen = smoothstep(-0.5, 5, c.elevation);
+    this.sun.intensity = c.sunIntensity * (0.25 + 0.75 * risen);
+    // shadows fade in with the light instead of switching: a switch would
+    // rebuild every material in town
+    const shade = this.quality === 'low' ? 0 : risen * smoothstep(0.12, 0.32, c.sunIntensity) * (1 - this.indoor);
+    this.sun.shadow.intensity = shade;
+    this.frame = (this.frame ?? 0) + 1;
+    this.sun.shadow.needsUpdate = shade > 0.004 && this.frame % 2 === 0; // the mirror takes the other frames
+    const dist = 150;
     const px = camera ? Math.round(camera.position.x / 4) * 4 : 0;
     const pz = camera ? Math.round(camera.position.z / 4) * 4 : 0;
-    this.sun.position.set(px + this.sunDir.x * dist, Math.max(10, this.sunDir.y * dist), pz + this.sunDir.z * dist);
-    this.sunTarget.position.set(px, 0, pz);
-    this.sun.shadow.camera.updateProjectionMatrix();
+    const py = camera ? Math.max(0, Math.round((camera.position.y - 2) / 4) * 4) : 0;
+    if (this.sun.shadow.needsUpdate || shade <= 0.004) {
+      this.sun.position.set(px + this.sunDir.x * dist, py + Math.max(6, this.sunDir.y * dist), pz + this.sunDir.z * dist);
+      this.sunTarget.position.set(px, py, pz);
+    }
 
     // sky
     this.skyMat.uniforms.uSunDir.value.copy(this.sunDir);
     this.skyMat.uniforms.uSunGlow.value = c.sunGlow;
+    this.skyMat.uniforms.uTime.value = t;
+    this.skyMat.uniforms.uCloud.value = c.cloudOpacity * 1.25 * (1 - 0.55 * c.stars);
+    this.skyMat.uniforms.uDisc.value = 9 * risen * (1 - c.moon) * (this.indoor > 0.5 ? 0 : 1);
+    this.updateSkyLight(dt);
     // warm remnant band: pinned to the sunset azimuth, flat on the horizon
     const azRad = c.azimuth * (Math.PI / 180);
     this.remnantDir.set(Math.sin(azRad), 0, Math.cos(azRad)).normalize();
@@ -623,7 +732,10 @@ export class Environment {
     this.auroraMat.uniforms.uLevel.value = Math.max(0, c.stars - 0.08) ** 1.5 * 1.1 * (1 - this.indoor);
     this.aurora.visible = c.stars > 0.09;
     this.moonMat.opacity = c.moon * 0.9;
-    this.moon.position.set(this.sunDir.x * -780, Math.abs(this.sunDir.y) * 500 + 120, this.sunDir.z * -780);
+    // the night's light comes from the moon, so that is where it hangs
+    const moonAz = PRESET.night.sun.azimuth * (Math.PI / 180);
+    const moonEl = lerp(8, PRESET.night.sun.elevation, smoothstep(0.3, 1, c.moon)) * (Math.PI / 180);
+    this.moon.position.set(Math.sin(moonAz) * Math.cos(moonEl), Math.sin(moonEl), Math.cos(moonAz) * Math.cos(moonEl)).multiplyScalar(800);
     // the sky travels with the camera: the world has no edge to stand at
     if (camera) {
       this.sky.position.set(camera.position.x, 0, camera.position.z);
@@ -631,18 +743,6 @@ export class Environment {
       this.aurora.position.copy(this.sky.position);
       this.moon.position.x += camera.position.x;
       this.moon.position.z += camera.position.z;
-    }
-
-    // clouds
-    for (const cloud of this.clouds) {
-      cloud.sprite.position.x += this.wind.x * cloud.speed * dt * 1.2;
-      cloud.sprite.position.z += this.wind.z * cloud.speed * dt * 1.2;
-      if (cloud.sprite.position.x > 760) cloud.sprite.position.x = -760;
-      if (cloud.sprite.position.x < -760) cloud.sprite.position.x = 760;
-      if (cloud.sprite.position.z > 760) cloud.sprite.position.z = -760;
-      if (cloud.sprite.position.z < -760) cloud.sprite.position.z = 760;
-      cloud.sprite.material.opacity = c.cloudOpacity;
-      cloud.sprite.material.color.copy(c.horizon).lerp(new THREE.Color(0xffffff), 0.55);
     }
 
     // drifting ground mist: density follows the fog preset and season
@@ -668,6 +768,22 @@ export class Environment {
     // notice boards and posters: slightly backlit when the street lamps turn on
     for (const mat of this.world.posterMats) mat.emissiveIntensity = 0.1 + 0.45 * c.lamp;
     this.ambientLevel = c.lamp;
+
+    // what the procedural surfaces, the haze and loose snow need to know
+    surface.uGfxTime.value = t;
+    surface.uDrift.value.x += this.wind.x * dt * 2.4;
+    surface.uDrift.value.y += this.wind.z * dt * 2.4;
+    updateLamps(this.world.lamps, camera, c.lamp * (1 - this.indoor));
+    surface.uGlint.value.copy(c.sunColor).multiplyScalar(this.sun.intensity * 0.8 * risen);
+    surface.uGlint.value.r += 0.5 * c.lamp;
+    surface.uGlint.value.g += 0.36 * c.lamp;
+    surface.uGlint.value.b += 0.24 * c.lamp;
+    /** The colour of something white and loose in this light. */
+    this.airTint.copy(c.hemiSky).multiplyScalar(0.62 * c.hemiIntensity).lerp(c.horizon, 0.45);
+    this.airTint.r += c.sunColor.r * this.sun.intensity * 0.14 * risen + 0.07 * c.lamp;
+    this.airTint.g += c.sunColor.g * this.sun.intensity * 0.14 * risen + 0.045 * c.lamp;
+    this.airTint.b += c.sunColor.b * this.sun.intensity * 0.14 * risen + 0.025 * c.lamp;
+    for (const layer of this.snowLayers) layer.points.material.color.copy(this.airTint).multiplyScalar(1.35);
 
     // precipitation
     this.snowLayers.forEach((layer) => {

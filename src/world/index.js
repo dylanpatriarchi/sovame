@@ -15,6 +15,7 @@ import { buildRoads } from './roads.js';
 import { buildArctic } from './arctic.js';
 import { buildInteriors } from './interiors.js';
 import { buildBoats } from './boats.js';
+import { snowSurface, wornSurface } from '../gfx/surfaces.js';
 
 export class World {
   constructor({ season = 'winter', quality = 'high' } = {}) {
@@ -140,6 +141,10 @@ export class World {
     this.materials.brick = new THREE.MeshStandardMaterial({ map: this.textures.brick, roughness: 0.95 });
     this.materials.metalTexture = new THREE.MeshStandardMaterial({ map: this.textures.metalScratch, roughness: 0.6, metalness: 0.5 });
     this.materials.bark = new THREE.MeshStandardMaterial({ map: this.textures.bark, roughness: 0.95 });
+    // procedural weather on what the whole town shares
+    snowSurface(this.materials.snow, { relief: 0.8 });
+    snowSurface(this.materials.snowDirty, { relief: 1.3, glitter: 0.5 });
+    for (const key of ['concrete', 'concreteDark', 'concreteWhite', 'metal']) wornSurface(this.materials[key]);
   }
 
   /* ---------------------------------------------------------- context */

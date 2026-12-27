@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Land } from './land.js';
 import { hash2 } from './noise.js';
+import { asphaltSurface, snowSurface } from '../gfx/surfaces.js';
 import { STREETS, SIDEWALK, SQUARE, ZONES, DRIVEWAYS, PATHS, BLOCKS, rectToWorld, streetRect } from './town.js';
 
 const KERB = 0.14;
@@ -70,6 +71,7 @@ export function buildStreets(ctx) {
 
   /* ------------------------------------------------ ground */
   const groundMat = new THREE.MeshStandardMaterial({ map: T.groundWinter, roughness: 0.88 });
+  snowSurface(groundMat);
   world.materials.ground = groundMat;
   // the ground is the land itself: flat under the town, tundra beyond
   world.land = new Land({ group: world.group, material: groundMat, tile: 40 });
@@ -83,6 +85,7 @@ export function buildStreets(ctx) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  asphaltSurface(roadMat, { crossings: STREETS.map((s) => streetRect(s)) });
   const lanes = STREETS.map((s) => {
     const len = s.to - s.from;
     const g = new THREE.PlaneGeometry(s.half * 2, len);
@@ -115,6 +118,7 @@ export function buildStreets(ctx) {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
+  asphaltSurface(laneMat, { kerbs: false, snow: 1.3 });
   const laneParts = DRIVEWAYS.map((r) => {
     const w = r.x1 - r.x0;
     const d = r.z1 - r.z0;
@@ -152,7 +156,8 @@ export function buildStreets(ctx) {
     ctx.addHeightRect(SQUARE.x0, SQUARE.x1, SQUARE.z0, SQUARE.z1, 0.06);
     ctx.addSurfaceRect(SQUARE.x0, SQUARE.x1, SQUARE.z0, SQUARE.z1, 'stone');
   }
-  const paving = new THREE.Mesh(mergeGeometries(slabs, false), new THREE.MeshStandardMaterial({ map: T.sidewalk, roughness: 0.92 }));
+  const pavingMat = asphaltSurface(new THREE.MeshStandardMaterial({ map: T.sidewalk, roughness: 0.92 }), { kerbs: false, ice: 0.8, snow: 1.5 });
+  const paving = new THREE.Mesh(mergeGeometries(slabs, false), pavingMat);
   paving.name = 'sidewalks';
   paving.receiveShadow = true;
   world.group.add(paving);
@@ -203,6 +208,7 @@ export function buildStreets(ctx) {
         '#include <map_fragment>\ndiffuseColor.a *= 0.9 * smoothstep(0.0, 0.32, vMapUv.y) * smoothstep(1.0, 0.68, vMapUv.y);',
       );
     };
+    snowSurface(pathMat, { relief: 1.4, glitter: 0.4 });
     const paths = new THREE.Mesh(mergeGeometries(trodden, false), pathMat);
     paths.name = 'footpaths';
     paths.receiveShadow = true;

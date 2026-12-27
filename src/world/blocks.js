@@ -69,7 +69,7 @@ function wallParts(w, h, d, matrix) {
   const g = new THREE.BoxGeometry(w, h, d);
   g.translate(0, h / 2, 0);
   g.applyMatrix4(matrix);
-  const flat = g.toNonIndexed();
+  const flat = g.index ? g.toNonIndexed() : g;
   const slice = (start, count) => {
     const out = new THREE.BufferGeometry();
     for (const name of ['position', 'normal', 'uv']) {
@@ -106,6 +106,7 @@ export function buildBlocks(ctx) {
   };
   const mkMat = (t, intensity = 0.5) => {
     const mat = new THREE.MeshStandardMaterial({ map: t.map, emissiveMap: t.emissive, emissive: new THREE.Color(0xffffff), emissiveIntensity: intensity, roughness: 0.93 });
+    mat.userData.glass = t.glass;
     world.windowMats.push(mat);
     return mat;
   };

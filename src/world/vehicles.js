@@ -301,6 +301,8 @@ function sedanParts() {
 
   /* ---- chrome, rubber, lamp housings */
   const trim = [];
+  // parked wipers belong to the plain cabin: the cockpit brings its own
+  const parkedWipers = [];
   const CHROME = 0xc4c8cc;
   const BLACK = 0x121416;
   const DARK = 0x24262a;
@@ -338,7 +340,7 @@ function sedanParts() {
     // mud flaps behind the wheels
     for (const z of [AXLE_Z - 0.4, -AXLE_Z - 0.4]) trim.push(colorize(box(0.22, 0.2, 0.012, s * (HW - 0.14), 0.26, z), BLACK));
     // wipers parked on the glass
-    trim.push(colorize(bar(V(s * 0.08 + 0.2, WAIST + 0.03, Z_COWL - 0.03), V(s * 0.08 - 0.22, WAIST + 0.07, Z_COWL - 0.09), 0.016, 0.016), BLACK));
+    parkedWipers.push(colorize(bar(V(s * 0.08 + 0.2, WAIST + 0.03, Z_COWL - 0.03), V(s * 0.08 - 0.22, WAIST + 0.07, Z_COWL - 0.09), 0.016, 0.016), BLACK));
   }
   // one door mirror, on the driver's side, as they came
   trim.push(colorize(box(0.1, 0.07, 0.03, HW + 0.07, 1.02, Z_COWL - 0.2), CHROME));
@@ -363,7 +365,7 @@ function sedanParts() {
   trim.push(colorize(box(IN * 2, 0.62, 0.03, 0, 0.62, Z_DECK - 0.02), BLACK));
 
   /* ---- cabin (matt) */
-  const cabin = [];
+  const cabin = [...parkedWipers];
   const VINYL = 0x5a4232; // seats and door cards: dark brown leatherette
   const VINYL2 = 0x73563f;
   const CARPET = 0x2e2c2a;
@@ -555,6 +557,7 @@ function vanParts(wheel) {
   }
   for (const x of [-0.36, 0.36]) pane(0.5, 0.36, x, 1.55, -halfL - 0.066, Math.PI);
   const trim = [];
+  const parkedWipers = [];
   const CHROME = 0xb9bec2;
   const BLACK = 0x17191b;
   const DARK = 0x2a2c2e;
@@ -568,13 +571,13 @@ function vanParts(wheel) {
   // waist stripe and door seams
   for (const s of [-1, 1]) {
     trim.push(colorize(box(0.02, 0.07, LENGTH - 0.2, s * (W + 0.002), 1.16, 0), 0xd8d4c4));
-    for (const z of [1.3, 0.55, -0.55]) trim.push(colorize(box(0.015, 1.3, 0.02, s * (W + 0.003), 1.1, z), BLACK));
+    for (const z of [1.3, 0.55, -0.55]) trim.push(colorize(box(0.015, 0.8, 0.02, s * (W + 0.003), 0.86, z), BLACK));
     for (const z of [0.72, -0.4]) trim.push(colorize(box(0.03, 0.03, 0.14, s * (W + 0.02), 1.08, z), CHROME));
     trim.push(colorize(box(0.05, 0.16, 0.1, s * (W + 0.12), 1.42, 1.42), DARK));
     trim.push(colorize(box(0.14, 0.02, 0.03, s * (W + 0.05), 1.4, 1.44), DARK));
-    trim.push(colorize(bar(V(s * 0.08, 1.33, halfL - 0.07), V(s * 0.5, 1.36, halfL - 0.085), 0.02, 0.02), BLACK));
+    parkedWipers.push(colorize(bar(V(s * 0.08, 1.33, halfL - 0.07), V(s * 0.5, 1.36, halfL - 0.085), 0.02, 0.02), BLACK));
   }
-  const cabin = [];
+  const cabin = [...parkedWipers];
   // cab seen from the seat: flat dash, the big thin wheel almost level
   cabin.push(colorize(box(1.5, 0.08, 0.3, 0, 1.12, 1.5), DARK));
   cabin.push(colorize(box(0.3, 0.07, 0.02, VAN_EYE.x, 1.19, 1.37), 0x111214));
@@ -677,7 +680,9 @@ export class Car {
     add(mergeGeometries([painted, parts.trim], false), mats.trim);
     // what only reads from close by: the cabin, the glass, the badge
     this.fine = [];
-    if (parts.cabin) this.fine.push(add(parts.cabin, mats.cabin, false));
+    // swapped for the detailed cockpit (cockpit.js) while someone drives
+    this.cabinMesh = add(parts.cabin, mats.cabin, false);
+    this.fine.push(this.cabinMesh);
     const glass = add(parts.glass, mats.glass, false);
     glass.renderOrder = 2;
     this.fine.push(glass);

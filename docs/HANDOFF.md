@@ -485,3 +485,40 @@ longer applies: all of it is deleted.
     `setTime(id)` jumps the clock to a preset, `setClock(minutes)`
     anywhere. The sofa moves it on six hours. The save keeps `minutes`.
 
+- 2026-12-27 — **Graphics pass, car interiors** (branch
+  `feat/graphics-pass`):
+  - `src/gfx/`: noise, soft shadows, planar mirror, surfaces, particles,
+    lamps, post. What each does is in `graphics-plan.md` §5–8.
+  - Materials are patched with `extend(material, key, hook)`: it chains,
+    and the key must change with anything baked into the GLSL.
+  - `shadows.js` replaces the last `getShadow` in a three.js ShaderChunk.
+    After a three upgrade look for its warning in the console.
+  - Before this pass sun shadows never rendered (`this.sunIntensity` was
+    undefined in `environment.js`).
+  - The AO reads depth at texel centres (`centre()`): at half resolution
+    the pixel sits on a texel border and flat ground comes out striped.
+  - `src/world/cockpit.js`: `Cockpits.update()` moves one cockpit per
+    model into the driven car and hides its `cabinMesh`. Parked wipers
+    belong to that plain cabin. Material ids are per vertex (`aMat`).
+    Fuel, oil and temperature needles are for show: no such simulation.
+  - Layers: 1 is what the ice mirrors, 2 is the ground, seen only by the
+    car's mirror. The car's mirror shows no snow or particles.
+  - `node tools/gfx-test.mjs` (fixed views, frame cost) and
+    `node tools/cockpit-test.mjs [url] [out] [time] [Lada|UAZ] [quality]`.
+  - `npm run smoke` and `npm run drive` draw on the GPU on a Mac, in
+    software elsewhere (or with `SOFTWARE_GL=1`). In software the timed
+    steps of the smoke test (car, post, boat, clock) run out of time.
+  - **Pace**: a frame is limited by pixels, not by JavaScript (~6 ms).
+    `gfx/pacer.js` watches the time between frames and shrinks only the
+    scene's own target (1 → 0.6); the scale is remembered in
+    `pervyj-sneg:pace`. Density is capped by `DENSITY` in `main.js`.
+  - `warmUp()` in `main.js` draws everything once behind the loading
+    screen. Anything new that is built on first use, or that changes the
+    number of lights, brings back a freeze: build it there.
+  - Ground (`GROUND`) and sky are drawn last, the cockpit first, so that
+    what is hidden is never shaded.
+  - `node tools/perf-test.mjs [url] [quality] [dpr] [time]`: fps and every
+    hitch at a Retina density. Judge speed with this, not with gfx-test,
+    which draws at density 1.
+  Ideas: facades are still blurry at arm's length; boats keep their old
+  cabins; headlights cast no shadows.

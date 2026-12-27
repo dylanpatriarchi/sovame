@@ -4,6 +4,7 @@
 // across the whole district, and one shared PointLight follows the nearest
 // porch so the light count never changes (no shader recompiles).
 import * as THREE from 'three';
+import { facadeSurface } from '../gfx/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, Rng } from '../util.js';
 import { makeSoftCircleTexture } from '../textures.js';
@@ -323,6 +324,6 @@ export function addFacadeLift(world) {
           '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * uFacadeLift;'
         );
     };
-    mat.needsUpdate = true;
+    facadeSurface(mat, mat.userData.glass);
   }
 }

@@ -12,7 +12,12 @@ const browser = await puppeteer.launch({
   executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   headless: true,
   protocolTimeout: 600000,
-  args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox', '--window-size=1280,760'],
+  // the GPU on a Mac, software rendering elsewhere (or with SOFTWARE_GL=1)
+  args: [
+    ...(process.platform === 'darwin' && !process.env.SOFTWARE_GL ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']),
+    '--no-sandbox',
+    '--window-size=1280,760',
+  ],
 });
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 720 });

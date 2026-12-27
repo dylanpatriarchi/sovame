@@ -213,20 +213,6 @@ export function makeAsphaltTexture({ dashes = true, size = 512, winter = false }
         ctx.restore();
       }
     }
-    // snow piled up at the edges of the carriageway
-    ctx.save();
-    ctx.globalAlpha = 0.55;
-    ctx.fillStyle = '#e6edf6';
-    for (let y = 0; y < size; y += 26) {
-      const w = 12 + 10 * Math.sin(y * 0.05);
-      ctx.beginPath();
-      ctx.ellipse(4, y, w, 13, 0, 0, TAU);
-      ctx.fill();
-      ctx.beginPath();
-      ctx.ellipse(size - 4, y + 12, w, 13, 0, 0, TAU);
-      ctx.fill();
-    }
-    ctx.restore();
   }
   return toTexture(canvas);
 }
@@ -764,6 +750,7 @@ export function makeFacadeTextures(spec) {
   const H = floors * cell;
   const map = makeCanvas(Math.round(W * scale), Math.round(H * scale));
   const glow = makeCanvas(W, H);
+  const panes = [];
   const ctx = map.getContext('2d');
   ctx.scale(map.width / W, map.height / H);
   const gctx = glow.getContext('2d');
@@ -854,6 +841,7 @@ export function makeFacadeTextures(spec) {
       const xw = x + (cell - w) / 2;
       const yw = yTop + cell * (f === 0 ? 0.34 : 0.28);
       const res = drawWindow(ctx, xw, yw, w, h, rng, { winter, litChance, tv: tvCells ? tvCells.has(`${f}:${c}`) : false });
+      panes.push(res);
       // grime washing down from the sill (soft, anchored, low alpha)
       if (rng.chance(0.42)) {
         streaks.push({ x: xw + rng.float(w * 0.2, w * 0.8), y: yw + h + 5, w: rng.float(2, 6), len: rng.float(cell * 0.2, cell * 0.85), a: rng.float(0.08, 0.18) });
@@ -893,6 +881,8 @@ export function makeFacadeTextures(spec) {
       }
       if (f > 0 && balconyCols.has(c) && rng.chance(0.9)) {
         drawBalcony(ctx, xw - 3, yw, w + 6, h, rng, { winter });
+        // the parapet hides the lower half of the glass
+        res.occluders = [...res.occluders, { x: xw - 3, y: yw + h * 0.5, w: w + 6, h: h * 0.5, solid: true }];
         // streak from the balcony slab edge
         if (rng.chance(0.55)) {
           streaks.push({ x: xw + rng.float(0, w), y: yw + h + 11, w: rng.float(3, 8), len: rng.float(cell * 0.25, cell * 0.9), a: rng.float(0.09, 0.2) });
@@ -999,9 +989,29 @@ export function makeFacadeTextures(spec) {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
 
+  // where there is glass: the shader polishes it so it mirrors the sky
+  const glass = makeCanvas(Math.ceil(W / 2), Math.ceil(H / 2));
+  const mctx = glass.getContext('2d');
+  mctx.scale(glass.width / W, glass.height / H);
+  mctx.fillStyle = '#000';
+  mctx.fillRect(0, 0, W, H);
+  for (const { inner, panes: n, occluders } of panes) {
+    mctx.fillStyle = '#fff';
+    mctx.fillRect(inner.x, inner.y, inner.w, inner.h);
+    mctx.fillStyle = '#000';
+    for (let p = 1; p < n; p++) mctx.fillRect(inner.x + (inner.w / n) * p - 1.5, inner.y, 3, inner.h);
+    mctx.fillRect(inner.x, inner.y + inner.h * 0.5 - 1.5, inner.w, 3);
+    // curtains stand behind the glass: they only dull it
+    for (const o of occluders) {
+      mctx.fillStyle = o.solid ? '#000' : 'rgba(0,0,0,0.35)';
+      mctx.fillRect(o.x, o.y, o.w, o.h);
+    }
+  }
+
   return {
     map: toTexture(map),
     emissive: toTexture(glow),
+    glass: toTexture(glass, { srgb: false }),
     litChance,
     floors,
     cells,

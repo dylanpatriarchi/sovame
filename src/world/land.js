@@ -8,6 +8,7 @@ import { hash2, noise2 } from './noise.js';
 import { ROUTES, SEA_Y, SOPKA, coastX, initRoutes, routeAt } from './routes.js';
 
 import { PADS } from './town.js';
+import { iceSurface, waterSurface } from '../gfx/surfaces.js';
 
 /** The flat pad the town is built on (m). */
 export const TOWN_PAD = PADS[0];
@@ -375,6 +376,7 @@ class Scatter {
     this.floes = new THREE.InstancedMesh(floeGeo, floeMat, MAX_FLOES);
     this.floes.castShadow = true;
     for (const mesh of [this.tussocks, this.stones, this.floes]) {
+      mesh.name = 'land-scatter';
       mesh.frustumCulled = false;
       mesh.receiveShadow = true;
       mesh.count = 0;
@@ -461,13 +463,16 @@ export class Land {
     this.near = new GroundRing({ cell: CELL, segments: 120, snap: CELL * 4, material, tile });
     this.far = new GroundRing({ cell: 48, segments: 120, snap: 96, material, tile, drop: 1.2, hole: 200 });
     this.far.mesh.receiveShadow = false;
+    this.near.mesh.name = 'land-near';
+    this.far.mesh.name = 'land-far';
     group.add(this.near.mesh, this.far.mesh);
     // the bay (and every tundra lake): one sheet of ice under the land
     const iceTex = makeSeaIceTexture();
     const SEA_SIZE = 9600;
     this.seaTile = 96;
     iceTex.repeat.set(SEA_SIZE / this.seaTile, SEA_SIZE / this.seaTile);
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(SEA_SIZE, SEA_SIZE), new THREE.MeshStandardMaterial({ map: iceTex, roughness: 0.62 }));
+    const sea = new THREE.Mesh(new THREE.PlaneGeometry(SEA_SIZE, SEA_SIZE), iceSurface(new THREE.MeshStandardMaterial({ map: iceTex, roughness: 0.62 })));
+    sea.name = 'land-ice';
     sea.rotation.x = -Math.PI / 2;
     sea.position.y = SEA_Y;
     sea.receiveShadow = true;
@@ -506,7 +511,9 @@ export class Land {
         )
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * (0.25 + 0.12 * sin(vWaterPos.x * 0.21 + vWaterPos.z * 0.17 + uTime));');
     };
+    waterSurface(waterMat);
     this.water = new THREE.Mesh(wgeo, waterMat);
+    this.water.name = 'land-water';
     this.water.frustumCulled = false;
     this.water.receiveShadow = false;
     this.waterZ = NaN;

@@ -23,8 +23,39 @@ export function saveSettings(settings) {
   }
 }
 
+/** False when the browser draws WebGL on the processor. */
+function hasGpu() {
+  const gl = document.createElement('canvas').getContext('webgl2');
+  if (!gl) return true; // the renderer reports that one itself
+  const ext = gl.getExtension('WEBGL_debug_renderer_info');
+  const name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : '';
+  gl.getExtension('WEBGL_lose_context')?.loseContext();
+  return !/swiftshader|llvmpipe|softpipe|basic render/i.test(name);
+}
+
 export function resolveQuality(requested) {
   if (requested !== 'auto') return requested;
+  if (!hasGpu()) return 'low';
   if (isTouch) return 'medium';
   return window.devicePixelRatio > 2.2 ? 'medium' : 'high';
+}
+
+/** The picture scale this device settled on, so the next visit starts there. */
+const PACE_KEY = 'pervyj-sneg:pace';
+
+export function loadPace(quality) {
+  try {
+    const k = JSON.parse(localStorage.getItem(PACE_KEY))?.[quality];
+    return k >= 0.6 && k <= 1 ? k : 1;
+  } catch {
+    return 1;
+  }
+}
+
+export function savePace(quality, scale) {
+  try {
+    localStorage.setItem(PACE_KEY, JSON.stringify({ ...JSON.parse(localStorage.getItem(PACE_KEY)), [quality]: scale }));
+  } catch {
+    /* storage unavailable: it finds the pace again */
+  }
 }

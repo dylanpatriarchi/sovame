@@ -5,6 +5,7 @@
 // the ice, the lighthouse at the end of the coast road, the viewpoint on the
 // hill. Nearly everything is baked into three merged meshes.
 import * as THREE from 'three';
+import { wornSurface } from '../gfx/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BLOCKS, PIPES, GARAGE_ROWS, FLOOR_H, toWorld } from './town.js';
 import { buildFurniture } from './furniture.js';
@@ -520,7 +521,7 @@ export function buildArctic(ctx) {
         const hull = new THREE.ExtrudeGeometry(shape, { depth: 7.2, bevelEnabled: false, curveSegments: 8 });
         hull.rotateX(-Math.PI / 2);
         hull.translate(0, -1.6, 0);
-        const g = hull.toNonIndexed();
+        const g = hull.index ? hull.toNonIndexed() : hull.clone();
         g.deleteAttribute('uv');
         // red lead below the waterline, black topsides weeping rust
         const n = g.attributes.position.count;
@@ -759,9 +760,9 @@ export function buildArctic(ctx) {
     mesh.frustumCulled = false;
     world.group.add(mesh);
   };
-  add(flat, liftAtDusk(world, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }), 9), 'arctic-flat');
+  add(flat, wornSurface(liftAtDusk(world, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86 }), 9), 0.7), 'arctic-flat');
   const tinTex = makeRibTexture();
-  add(tin, liftAtDusk(world, new THREE.MeshStandardMaterial({ vertexColors: true, map: tinTex, color: 0xffffff, roughness: 0.75, metalness: 0.08 }), 7), 'arctic-tin');
+  add(tin, wornSurface(liftAtDusk(world, new THREE.MeshStandardMaterial({ vertexColors: true, map: tinTex, color: 0xffffff, roughness: 0.62, metalness: 0.2 }), 7), 1.2), 'arctic-tin');
   const brickTex = world.textures.brick.clone();
   brickTex.repeat.set(1, 1);
   brickTex.needsUpdate = true;
@@ -769,6 +770,7 @@ export function buildArctic(ctx) {
   add(glow, new THREE.MeshBasicMaterial({ vertexColors: true }), 'arctic-glow');
   world.group.children[world.group.children.length - 1].castShadow = false;
 
+  world.lamps = lamps;
   // light pools on the ground and halos round the heads: no real lights
   const glowTex = makeGlowTexture(128, '255,196,128');
   const poolParts = lamps.map((l) => {

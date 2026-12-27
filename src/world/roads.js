@@ -2,6 +2,7 @@
 // ground, striped marker posts to find it by in a blizzard, and a leaning
 // line of wooden poles along the coast.
 import * as THREE from 'three';
+import { snowSurface } from '../gfx/surfaces.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { ROUTES } from './routes.js';
 import { hash2 } from './noise.js';
@@ -124,6 +125,7 @@ export function buildRoads(ctx) {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  snowSurface(trackMat, { relief: 1.2, glitter: 0.6, tone: 0.8 });
   const parts = [];
   for (const route of ROUTES) {
     parts.push(ribbon(route));
