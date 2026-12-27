@@ -68,8 +68,15 @@ that the town can be read from the lookout two thirds of a kilometre away.
 
 ## 5. Lighting model
 
-- **Hemisphere light** per preset does most of the work; a directional sun/moon
-  adds soft shadows (off on quality "low").
+- **The sky lights the town.** The procedural sky is rendered to a small HDR
+  cube and prefiltered into `scene.environment`; a reduced hemisphere light
+  fills in under it. There is no HDRI file: no external assets.
+- **Sun and moon** cast percentage-closer soft shadows (`gfx/shadows.js`): sharp
+  at the caster's foot, wide far from it. One 80 m map that follows you.
+- **Ambient occlusion** (`gfx/post.js`): ground-truth AO at half resolution,
+  closing toward the sky's colour, never toward black.
+- **Volumetric light**: haze marched through the sun's shadow map, under the
+  ten nearest lamps and in the headlights. Off on "low".
 - **Street and yard lamps are not lights.** A glowing head, an additive pool on
   the ground and a halo sprite, all driven by `world.litLevel`. This is what
   keeps a whole town of lamps at a constant, tiny cost.
@@ -86,7 +93,7 @@ that the town can be read from the lookout two thirds of a kilometre away.
 ## 6. Sky, fog, weather
 
 - **Sky dome** shader (three-stop gradient per preset), sun/moon discs, a star
-  `Points` cloud, a few slow cloud sprites. All of it travels with the camera:
+  `Points` cloud, fbm clouds in the same shader. All of it travels with the camera:
   the world has no edge to stand at.
 - **Aurora**: two folded curtains in the northern sky (toward the lighthouse),
   a shader of drifting vertical rays; a hint at blue hour, full at night.
@@ -116,6 +123,16 @@ that the town can be read from the lookout two thirds of a kilometre away.
 - **Blocks**: one box per block with a painted facade map (drawn finer on
   quality "high") plus a pebble-dash grain in the shader; real geometry for the
   pile row, the raised porches with their steps, parapets, aerials and dishes.
+- **Surfaces** (`gfx/surfaces.js`): snow, asphalt, ice, water, facades and worn
+  steel get their relief, frost, ice patches and glitter from noise in world
+  space, faded out where a pixel can no longer resolve it.
+- **Planar reflections** (`gfx/reflection.js`): one mirrored render at street
+  level, shared by black ice, puddles, the bay and water. Every other frame.
+- **Particles** (`gfx/particles.js`): one GPU pool for snow kicked up by boots
+  and wheels, landings and breath.
+- **Cockpits** (`world/cockpit.js`): the car being driven swaps its plain cabin
+  for a detailed one: working dials and clock, radio scale, wipers, frost,
+  live mirror (quality "high"). One per model, built on first use.
 - **Merging**: trim, porches, piles, the industrial zone and all street
   furniture are merged into a handful of vertex-coloured meshes; posts, poles
   and snow lumps are instanced.
@@ -124,7 +141,10 @@ that the town can be read from the lookout two thirds of a kilometre away.
 
 ## 8. Post-processing & UI
 
-- Render pass → bloom → output. Vignette and film grain are a CSS overlay.
+- HDR scene (MSAA) → AO and volumetrics at half resolution → depth-aware blur →
+  composite → bloom → grade. The grade does ACES, contrast, split toning,
+  saturation, vignette and grain; its look is per preset (`grade` in
+  `config.js`). "low" goes straight from scene to grade.
 - UI: title screen, a small HUD (place caption, clock, temperature, one prompt
   line), pause menu with settings persisted to `localStorage`.
 - Typography: condensed uppercase sans with generous tracking; accent red used
@@ -140,8 +160,9 @@ from the kiosk or from the dashboard (`R` behind the wheel).
 
 - 60 fps on a 2019+ integrated-GPU laptop at 1080p; quality `high` / `medium` /
   `low` / `auto`.
-- **Draw calls < 350 anywhere in town**, triangles < 600k, no network requests
-  after load. `npm run smoke` prints both for three views.
+- Counting every pass (shadows, planar mirror, car mirror) on "high": **draw
+  calls < 650, triangles < 1.6M**. On "low" the old budget holds: calls < 350,
+  triangles < 800k. No network requests after load. `npm run smoke` prints both for three views.
 
 ## 11. Module map
 
@@ -159,6 +180,14 @@ src/environment.js         sky, aurora, fog, snow, lights per preset
 src/audio.js               wind, steps, engine, radio
 src/textures.js            canvas texture factory
 src/ui.js                  screens and HUD
+src/gfx/noise.js           shared GLSL noise, material patching
+src/gfx/shadows.js         soft shadows
+src/gfx/reflection.js      the planar mirror
+src/gfx/surfaces.js        snow, asphalt, ice, water, facades, worn steel
+src/gfx/lamps.js           the nearest lamps, for the haze
+src/gfx/particles.js       powder, crumbs, breath
+src/gfx/pacer.js           gives up resolution to hold 60 fps
+src/gfx/post.js            AO, volumetrics, bloom, grade
 src/world/index.js         World: build stages, colliders, heights, zones
 src/world/town.js          the town plan, as data
 src/world/blocks.js        panel blocks and public buildings
@@ -171,8 +200,9 @@ src/world/routes.js        roads out of town, as data
 src/world/roads.js         their surface, marker posts, power line
 src/world/land.js          the height function, ground rings, tundra scatter, sea ice
 src/world/vehicles.js      the Lada and the UAZ van
+src/world/cockpit.js       the cabin of the car you drive
 src/world/boats.js         boats and their moorings
 src/world/interiors.js     the rooms behind the doors that open
 src/world/crows.js         crows
-tools/                     check-town, smoke, drive-test, town-test and other probes
+tools/                     check-town, smoke, drive-test, gfx-test, cockpit-test, town-test and other probes
 ```

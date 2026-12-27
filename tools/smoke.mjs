@@ -12,7 +12,13 @@ const browser = await puppeteer.launch({
   executablePath: process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
   headless: true,
   protocolTimeout: 420000,
-  args: ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader', '--no-sandbox', '--window-size=1280,760'],
+  // the timed steps need a real frame rate: the GPU on a Mac, software
+  // rendering elsewhere (or with SOFTWARE_GL=1), where they may time out
+  args: [
+    ...(process.platform === 'darwin' && !process.env.SOFTWARE_GL ? ['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist'] : ['--enable-unsafe-swiftshader', '--use-gl=angle', '--use-angle=swiftshader']),
+    '--no-sandbox',
+    '--window-size=1280,760',
+  ],
 });
 const page = await browser.newPage();
 await page.setViewport({ width: 1280, height: 720 });
@@ -246,8 +252,9 @@ for (const kind of ['shop', 'flat']) {
   await page.evaluate(() => window.__game.errands.fishing && (window.__game.errands.fishing.wait = 0));
   await wait(500);
   const bite = await promptText();
-  await page.screenshot({ path: `${OUT}/fishing.png` });
   await page.keyboard.press('KeyE');
+  // after the strike: a bite lasts 1.5 s and a screenshot can take longer
+  await page.screenshot({ path: `${OUT}/fishing.png` });
   await wait(300);
   const fish = await page.evaluate(() => window.__game.errands.fish);
   await page.keyboard.press('KeyF');

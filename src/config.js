@@ -28,7 +28,9 @@ export const PLAYER = {
 
 /**
  * Four moments of the day. Values are interpolated over time, so switching
- * preset produces a smooth transition (lights, sky, fog). Blue hour is the
+ * preset produces a smooth transition (lights, sky, fog, grade). `grade` is
+ * the look of the finished frame: tones added to the shadows and the lights,
+ * contrast, saturation, vignette; `air` is how much the haze scatters. Blue hour is the
  * default and signature look of the game.
  */
 export const TIME_PRESETS = [
@@ -37,9 +39,9 @@ export const TIME_PRESETS = [
     label: 'Afternoon',
     clock: '15:20',
     baseTemp: 2,
-    sky: { zenith: 0x7f9cbb, horizon: 0xc9d2d6, ground: 0x9aa1a4 },
-    sun: { color: 0xffe9c9, intensity: 0.95, elevation: 24, azimuth: 205, glow: 0.45 },
-    hemi: { sky: 0xb6c6d6, ground: 0x8f9296, intensity: 1.25 },
+    sky: { zenith: 0x8299b2, horizon: 0xb9c8d3, ground: 0x9aa1a4 },
+    sun: { color: 0xffe2bd, intensity: 2.5, elevation: 21, azimuth: 205, glow: 0.16 },
+    hemi: { sky: 0xbec8d2, ground: 0x8f9296, intensity: 1.25 },
     fog: { color: 0xc6cfd4, density: 0.0087 },
     lamp: 0,
     windowLit: 0.05,
@@ -47,6 +49,8 @@ export const TIME_PRESETS = [
     stars: 0,
     moon: 0,
     exposure: 1.0,
+    grade: { shadow: [-0.012, 0.0, 0.022], light: [0.022, 0.008, -0.02], contrast: 0.32, saturation: 1.02, vignette: 0.32 },
+    air: 0.0011,
   },
   {
     id: 'sunset',
@@ -54,7 +58,7 @@ export const TIME_PRESETS = [
     clock: '17:05',
     baseTemp: 0,
     sky: { zenith: 0x6d86a6, horizon: 0xe4b48c, ground: 0x8b8785 },
-    sun: { color: 0xffb066, intensity: 1.1, elevation: 5.5, azimuth: 242, glow: 1.35 },
+    sun: { color: 0xff9a52, intensity: 2.9, elevation: 7, azimuth: 236, glow: 0.62 },
     hemi: { sky: 0xa2b1c4, ground: 0x7d7a78, intensity: 1.0 },
     fog: { color: 0xc2a795, density: 0.0108 },
     lamp: 0.35,
@@ -63,6 +67,8 @@ export const TIME_PRESETS = [
     stars: 0,
     moon: 0,
     exposure: 1.02,
+    grade: { shadow: [-0.006, -0.004, 0.034], light: [0.05, 0.012, -0.035], contrast: 0.36, saturation: 1.08, vignette: 0.4 },
+    air: 0.0036,
   },
   {
     id: 'dusk',
@@ -78,7 +84,9 @@ export const TIME_PRESETS = [
     remnant: 0.55,
     stars: 0.2,
     moon: 0.3,
-    exposure: 1.12,
+    exposure: 1.6,
+    grade: { shadow: [-0.014, 0.004, 0.04], light: [0.04, 0.012, -0.03], contrast: 0.22, saturation: 1.08, vignette: 0.34 },
+    air: 0.012,
   },
   {
     id: 'night',
@@ -86,15 +94,17 @@ export const TIME_PRESETS = [
     clock: '22:10',
     baseTemp: -6,
     sky: { zenith: 0x0a111d, horizon: 0x1b2231, ground: 0x10141c },
-    sun: { color: 0x93a7c9, intensity: 0.14, elevation: 32, azimuth: 62, glow: 0.3 },
-    hemi: { sky: 0x223047, ground: 0x1a2230, intensity: 0.55 },
+    sun: { color: 0x9db4dc, intensity: 1.0, elevation: 32, azimuth: 62, glow: 0.3 },
+    hemi: { sky: 0x2c3e5e, ground: 0x1f2a3c, intensity: 0.7 },
     fog: { color: 0x121825, density: 0.0105 },
     lamp: 1,
     windowLit: 1,
     remnant: 0,
     stars: 1,
     moon: 1,
-    exposure: 1.12,
+    exposure: 1.75,
+    grade: { shadow: [-0.01, 0.004, 0.032], light: [0.035, 0.012, -0.02], contrast: 0.3, saturation: 0.98, vignette: 0.52 },
+    air: 0.02,
   },
 ];
 
